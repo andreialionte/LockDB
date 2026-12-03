@@ -1,0 +1,114 @@
+name: Nightly Sanitizer Builds
+
+on:
+  schedule:
+    - cron: '0 3 * * *'  # Daily at 3 AM UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  asan:
+    name: AddressSanitizer
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install uuid-dev libcurl4-openssl-dev libbz2-dev zlib1g-dev libsnappy-dev liblz4-dev libzstd-dev libgflags-dev tcl tcl-tls cmake nasm autoconf automake libtool pkg-config
+      - name: Build with ASAN
+        run: |
+          make distclean || true
+          make BUILD_TLS=yes -j$(nproc) SANITIZER=address KEYDB_CFLAGS='-Werror -DDEBUG_ASSERTIONS' KEYDB_CXXFLAGS='-Werror -DDEBUG_ASSERTIONS'
+      - name: Generate test certificates
+        run: ./utils/gen-test-certs.sh
+      - name: Run tests with ASAN
+        run: |
+          ASAN_OPTIONS=detect_leaks=1 ./runtest --clients 1 --verbose --tls --config server-threads 3
+          ASAN_OPTIONS=detect_leaks=1 ./runtest-cluster --tls --config server-threads 3
+          ASAN_OPTIONS=detect_leaks=1 ./runtest-sentinel
+          ASAN_OPTIONS=detect_leaks=1 ./runtest-moduleapi
+
+  ubsan:
+    name: UndefinedBehaviorSanitizer
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install uuid-dev libcurl4-openssl-dev libbz2-dev zlib1g-dev libsnappy-dev liblz4-dev libzstd-dev libgflags-dev tcl tcl-tls cmake nasm autoconf automake libtool pkg-config
+      - name: Build with UBSAN
+        run: |
+          make distclean || true
+          make BUILD_TLS=yes -j$(nproc) SANITIZER=undefined KEYDB_CFLAGS='-Werror' KEYDB_CXXFLAGS='-Werror'
+      - name: Generate test certificates
+        run: ./utils/gen-test-certs.sh
+      - name: Run tests with UBSAN
+        run: |
+          ./runtest --clients 1 --verbose --tls --config server-threads 3
+          ./runtest-cluster --tls --config server-threads 3
+          ./runtest-sentinel
+          ./runtest-moduleapi
+
+  tsan:
+    name: ThreadSanitizer
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install uuid-dev libcurl4-openssl-dev libbz2-dev zlib1g-dev libsnappy-dev liblz4-dev libzstd-dev libgflags-dev tcl tcl-tls cmake nasm autoconf automake libtool pkg-config
+      - name: Build with TSAN
+        run: |
+          make distclean || true
+          make BUILD_TLS=yes -j$(nproc) SANITIZER=thread KEYDB_CFLAGS='-Werror' KEYDB_CXXFLAGS='-Werror' MALLOC=libc
+      - name: Generate test certificates
+        run: ./utils/gen-test-certs.sh
+      - name: Run tests with TSAN
+        run: |
+          ./runtest --clients 1 --verbose --tls --config server-threads 3
+          ./runtest-cluster --tls --config server-threads 3
+          ./runtest-sentinel
+          ./runtest-moduleapi
+
+  valgrind:
+    name: Valgrind
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install uuid-dev libcurl4-openssl-dev libbz2-dev zlib1g-dev libsnappy-dev liblz4-dev libzstd-dev libgflags-dev tcl tcl-tls cmake nasm autoconf automake libtool pkg-config valgrind
+      - name: Build for Valgrind
+        run: |
+          make distclean || true
+          make BUILD_TLS=yes -j$(nproc) OPTIMIZATION="-O0" USEASM="false" MALLOC="libc" KEYDB_CFLAGS='-Werror' KEYDB_CXXFLAGS='-Werror'
+      - name: Generate test certificates
+        run: ./utils/gen-test-certs.sh
+      - name: Run tests with Valgrind
+        run: |
+          valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./runtest --clients 1 --verbose --tls --config server-threads 3
+          valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./runtest-cluster --tls --config server-threads 3
+          valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./runtest-sentinel
+          valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./runtest-moduleapi

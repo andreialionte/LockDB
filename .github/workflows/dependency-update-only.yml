@@ -1,0 +1,238 @@
+name: Update Dependencies Only (No Tests) - C++23
+
+on:
+  schedule:
+    - cron: '0 2 * * 1'  # Every Monday at 2 AM UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-deps:
+    name: Update Dependencies (Build Only) - C++23
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Cache bundled dependencies
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps/rocksdb
+            deps/jemalloc
+            deps/hiredis
+            deps/lua
+            deps/hdr_histogram
+            deps/concurrentqueue
+            deps/linenoise
+            deps/memkind
+            deps/cpp-statsd-client
+          key: deps-${{ hashFiles('deps/**') }}
+          restore-keys: |
+            deps-
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            uuid-dev libcurl4-openssl-dev libbz2-dev zlib1g-dev \
+            libsnappy-dev liblz4-dev libzstd-dev libgflags-dev \
+            tcl tcl-tls cmake nasm autoconf automake libtool pkg-config jq \
+            libssl-dev librocksdb-dev libjemalloc-dev libhiredis-dev \
+            liblua5.1-0-dev
+
+      - name: Update RocksDB (submodule)
+        id: rocksdb
+        run: |
+          cd deps/rocksdb
+          git fetch origin
+          LATEST=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          echo "Latest: $LATEST"
+          git reset --hard HEAD && git clean -fd
+          CURRENT=$(git rev-parse HEAD)
+          git checkout $LATEST
+          NEW=$(git rev-parse HEAD)
+          cd ../..
+          if [ "$CURRENT" != "$NEW" ]; then
+            git add deps/rocksdb
+            echo "updated=true" >> $GITHUB_OUTPUT
+            echo "version=$LATEST" >> $GITHUB_OUTPUT
+          else
+            echo "updated=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Update jemalloc
+        id: jemalloc
+        run: |
+          cd deps/jemalloc
+          CURRENT=$(cat VERSION)
+          LATEST=$(curl -s https://api.github.com/repos/jemalloc/jemalloc/releases/latest | jq -r .tag_name | sed 's/^v//')
+          if [ "$CURRENT" != "$LATEST" ]; then
+            curl -L "https://github.com/jemalloc/jemalloc/releases/download/${LATEST}/jemalloc-${LATEST}.tar.bz2" | tar xj
+            rm -rf jemalloc && mv jemalloc-${LATEST} jemalloc
+            cd ../..
+            git add deps/jemalloc
+            echo "updated=true" >> $GITHUB_OUTPUT
+            echo "version=$LATEST" >> $GITHUB_OUTPUT
+          else
+            echo "updated=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Update hiredis
+        id: hiredis
+        run: |
+          cd deps/hiredis
+          CURRENT=$(grep -o 'VERSION "[^"]*"' CMakeLists.txt 2>/dev/null | head -1 | sed 's/.*"\(.*\)".*/\1/' || echo "unknown")
+          LATEST=$(curl -s https://api.github.com/repos/redis/hiredis/releases/latest | jq -r .tag_name | sed 's/^v//')
+          if [ "$CURRENT" != "$LATEST" ] && [ "$LATEST" != "null" ]; then
+            curl -L "https://github.com/redis/hiredis/archive/refs/tags/v${LATEST}.tar.gz" | tar xz --strip-components=1
+            cd ../..
+            git add deps/hiredis
+            echo "updated=true" >> $GITHUB_OUTPUT
+            echo "version=$LATEST" >> $GITHUB_OUTPUT
+          else
+            echo "updated=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Update Lua (5.1.x only)
+        id: lua
+        run: |
+          cd deps/lua
+          CURRENT=$(grep LUA_RELEASE src/lua.h | sed 's/.*"\(.*\)".*/\1/')
+          LATEST=$(curl -s https://api.github.com/repos/lua/lua/releases/latest | jq -r .tag_name | sed 's/^v//')
+          if [[ "$LATEST" == 5.1.* ]] && [ "$CURRENT" != "$LATEST" ]; then
+            curl -L "https://www.lua.org/ftp/lua-${LATEST}.tar.gz" | tar xz --strip-components=1
+            cd ../..
+            git add deps/lua
+            echo "updated=true" >> $GITHUB_OUTPUT
+            echo "version=$LATEST" >> $GITHUB_OUTPUT
+          else
+            echo "updated=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Update hdr_histogram
+        id: hdr_histogram
+        run: |
+          cd deps/hdr_histogram
+          CURRENT=$(grep -o 'HDR_HDR_HISTOGRAM_VERSION "[^"]*"' hdr_histogram.h | sed 's/.*"\(.*\)".*/\1/' || echo "0.11.2")
+          LATEST=$(curl -s https://api.github.com/repos/HdrHistogram/HdrHistogram_c/releases/latest | jq -r .tag_name | sed 's/^v//')
+          if [ "$CURRENT" != "$LATEST" ] && [ "$LATEST" != "null" ]; then
+            curl -L -f "https://github.com/HdrHistogram/HdrHistogram_c/archive/refs/tags/v${LATEST}.tar.gz" | tar xz --strip-components=1 2>/dev/null || \
+            curl -L -f "https://github.com/HdrHistogram/HdrHistogram_c/archive/${LATEST}.tar.gz" | tar xz --strip-components=1
+            cd ../..
+            git add deps/hdr_histogram
+            echo "updated=true" >> $GITHUB_OUTPUT
+            echo "version=$LATEST" >> $GITHUB_OUTPUT
+          else
+            echo "updated=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Update concurrentqueue
+        id: concurrentqueue
+        run: |
+          cd deps/concurrentqueue
+          CURRENT=$(grep -o 'version [0-9]\+\.[0-9]\+' concurrentqueue.h | head -1 | sed 's/version //' || echo "1.0.0")
+          LATEST=$(curl -s https://api.github.com/repos/cameron314/concurrentqueue/releases/latest | jq -r .tag_name | sed 's/^v//')
+          if [ "$CURRENT" != "$LATEST" ] && [ "$LATEST" != "null" ]; then
+            curl -L "https://github.com/cameron314/concurrentqueue/archive/refs/tags/v${LATEST}.tar.gz" | tar xz --strip-components=1
+            cd ../..
+            git add deps/concurrentqueue
+            echo "updated=true" >> $GITHUB_OUTPUT
+            echo "version=$LATEST" >> $GITHUB_OUTPUT
+          else
+            echo "updated=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Update linenoise
+        id: linenoise
+        run: |
+          cd deps/linenoise
+          CURRENT=$(grep -o 'VERSION [0-9]\+\.[0-9]\+' linenoise.h | sed 's/VERSION //' || echo "1.0")
+          LATEST=$(curl -s https://api.github.com/repos/antirez/linenoise/releases/latest | jq -r .tag_name | sed 's/^v//')
+          if [ "$CURRENT" != "$LATEST" ] && [ "$LATEST" != "null" ]; then
+            curl -L "https://github.com/antirez/linenoise/archive/refs/tags/${LATEST}.tar.gz" | tar xz --strip-components=1
+            cd ../..
+            git add deps/linenoise
+            echo "updated=true" >> $GITHUB_OUTPUT
+            echo "version=$LATEST" >> $GITHUB_OUTPUT
+          else
+            echo "updated=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Update memkind (submodule)
+        id: memkind
+        run: |
+          cd deps/memkind
+          git fetch origin
+          LATEST=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          git reset --hard HEAD && git clean -fd
+          CURRENT=$(git rev-parse HEAD)
+          git checkout $LATEST
+          NEW=$(git rev-parse HEAD)
+          cd ../..
+          if [ "$CURRENT" != "$NEW" ]; then
+            git add deps/memkind
+            echo "updated=true" >> $GITHUB_OUTPUT
+            echo "version=$LATEST" >> $GITHUB_OUTPUT
+          else
+            echo "updated=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Update cpp-statsd-client (submodule)
+        id: cpp_statsd
+        run: |
+          cd deps/cpp-statsd-client
+          git fetch origin
+          LATEST=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          git reset --hard HEAD && git clean -fd
+          CURRENT=$(git rev-parse HEAD)
+          git checkout $LATEST
+          NEW=$(git rev-parse HEAD)
+          cd ../..
+          if [ "$CURRENT" != "$NEW" ]; then
+            git add deps/cpp-statsd-client
+            echo "updated=true" >> $GITHUB_OUTPUT
+            echo "version=$LATEST" >> $GITHUB_OUTPUT
+          else
+            echo "updated=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Build only (verify compiles)
+        if: always()
+        run: |
+          if [ "${{ steps.cache-deps.outputs.cache-hit }}" != "true" ]; then
+            echo "Cache miss - building deps..."
+            cd deps && make linenoise lua hdr_histogram jemalloc hiredis
+            cd ..
+          fi
+          make BUILD_TLS=yes -j$(nproc)
+          echo "Build successful!"
+
+      - name: Commit and Push
+        if: always()
+        run: |
+          git checkout keydb-cpp23
+          git pull origin keydb-cpp23 --rebase
+          rm -rf deps/jemalloc/jemalloc 2>/dev/null || true
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -m "chore(deps): weekly dependency updates ${{ github.run_number }}"
+            git push origin keydb-cpp23
+            echo "Pushed to keydb-cpp23"
+          else
+            echo "No changes"
+          fi

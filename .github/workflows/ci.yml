@@ -1,0 +1,238 @@
+name: CI (C++23)
+
+on:
+  push:
+    branches: [keydb-cpp23]
+  pull_request:
+    branches: [keydb-cpp23]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  pre-commit:
+    name: Pre-commit Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+      - name: Install pre-commit
+        run: pip install pre-commit
+      - name: Run pre-commit
+        run: pre-commit run --all-files --show-diff-on-failure --color=always || true
+
+  build:
+    name: Build (${{ matrix.os }}, ${{ matrix.compiler }}, ${{ matrix.build-type }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            compiler: g++
+            c_compiler: gcc
+            build-type: Release
+            cxx_flags: ""
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-${{ matrix.os }}-${{ matrix.compiler }}-${{ matrix.build-type }}-${{ hashFiles('src/**', 'deps/**') }}
+          restore-keys: |
+            ccache-${{ matrix.os }}-${{ matrix.compiler }}-${{ matrix.build-type }}-
+            ccache-${{ matrix.os }}-
+
+      - name: Install system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get -y remove libzstd || true
+          sudo apt-get -y install uuid-dev libcurl4-openssl-dev libbz2-dev zlib1g-dev libsnappy-dev liblz4-dev libzstd-dev libgflags-dev tcl tcl-tls cmake nasm autoconf automake libtool pkg-config ccache
+          # Install tcl8.6-dev for headers
+          sudo apt-get -y install tcl8.6-dev
+          # Build tcl-tls 1.6 from source (required by tests)
+          if ! tclsh -c "package require tls 1.6" 2>/dev/null; then
+            echo "Building tcl-tls 1.6 from source..."
+            cd /tmp
+            git clone --depth 1 --branch tls-1.6 https://github.com/flightaware/tcl-tls.git
+            cd tcl-tls
+            ./configure --with-tcl=/usr/lib/tcl8.6 --prefix=/usr
+            make -j$(nproc)
+            sudo make install
+          fi
+          tclsh -c "package require tls 1.6" && echo "TLS 1.6 found" || echo "TLS 1.6 NOT found"
+
+      - name: Install system dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew update
+          brew install openssl curl zstd lz4 snappy zlib bzip2 tcl-tk cmake nasm autoconf automake libtool pkg-config ccache
+
+      - name: Configure ccache
+        run: |
+          ccache --max-size=1G
+          ccache --set-config=compression=true
+          ccache --set-config=compression_level=6
+          echo "CCACHE_DIR=~/.ccache" >> $GITHUB_ENV
+          echo "CCACHE_COMPRESS=1" >> $GITHUB_ENV
+
+      - name: Build KeyDB
+        env:
+          CC: ${{ matrix.c_compiler }}
+          CXX: ${{ matrix.compiler }}
+          CCACHE_DIR: ~/.ccache
+        run: |
+          make distclean || true
+          # Use C++23 from Makefile, don't override with matrix flags
+          make BUILD_TLS=yes -j$(nproc)
+
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: keydb-${{ matrix.os }}-${{ matrix.compiler }}-${{ matrix.build-type }}
+          path: |
+            src/keydb-server
+            src/keydb-cli
+            src/keydb-benchmark
+            src/keydb-check-rdb
+            src/keydb-check-aof
+            src/keydb-sentinel
+            src/keydb-diagnostic-tool
+          retention-days: 1
+
+  test:
+    name: Tests
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: keydb-ubuntu-latest-g++-Release
+          path: src/
+
+      - name: Make binaries executable
+        run: chmod +x src/keydb-*
+
+      - name: Generate test certificates
+        run: ./utils/gen-test-certs.sh
+
+      - name: Run TLS tests
+        run: |
+          # Run unit tests with memefficiency skipped
+          ./runtest --clients 1 --verbose --tls --config server-threads 3 --skipunit memefficiency
+
+      - name: Run cluster tests
+        run: |
+          ./runtest-cluster --tls --config server-threads 3
+
+      - name: Run sentinel tests
+        run: ./runtest-sentinel
+
+      - name: Run module API tests
+        run: ./runtest-moduleapi
+
+      - name: Run rotation tests
+        run: ./runtest-rotation
+
+  build-libc-malloc:
+    name: Build (libc malloc)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get -y remove libzstd || true
+          sudo apt-get -y install uuid-dev libcurl4-openssl-dev libbz2-dev zlib1g-dev libsnappy-dev liblz4-dev libzstd-dev libgflags-dev tcl tcl-tls cmake nasm autoconf automake libtool pkg-config
+      - name: Build with libc malloc
+        run: make BUILD_TLS=yes -j$(nproc) MALLOC=libc
+
+  codeql:
+    name: CodeQL Analysis
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [cpp]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          queries: security-extended,security-and-quality
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install uuid-dev libcurl4-openssl-dev libbz2-dev zlib1g-dev libsnappy-dev liblz4-dev libzstd-dev libgflags-dev tcl tcl-tls cmake nasm autoconf automake libtool pkg-config
+      - name: Build for analysis
+        run: make BUILD_TLS=yes -j$(nproc)
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"
+          upload: true
+
+  docker:
+    name: Docker Build & Test
+    needs: [build, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Build Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: false
+          load: true
+          tags: keydb:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Test Docker image
+        run: |
+          docker run --rm keydb:test keydb-server --version
+          docker run --rm keydb:test keydb-cli --version

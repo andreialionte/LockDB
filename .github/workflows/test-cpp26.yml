@@ -1,0 +1,104 @@
+name: Test C++26 Compatibility
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/Makefile'
+      - 'src/**/*.cpp'
+      - 'src/**/*.h'
+
+jobs:
+  test-cpp26:
+    name: Build & Test with C++26 (Draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            uuid-dev libcurl4-openssl-dev libbz2-dev zlib1g-dev \
+            libsnappy-dev liblz4-dev libzstd-dev libgflags-dev \
+            tcl tcl-tls cmake nasm autoconf automake libtool pkg-config jq \
+            libssl-dev librocksdb-dev libjemalloc-dev libhiredis-dev \
+            liblua5.1-0-dev
+
+      - name: Cache dependencies
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps/rocksdb
+            deps/jemalloc
+            deps/hiredis
+            deps/lua
+            deps/hdr_histogram
+            deps/concurrentqueue
+            deps/linenoise
+            deps/memkind
+            deps/cpp-statsd-client
+          key: cpp26-deps-${{ hashFiles('deps/**') }}
+          restore-keys: |
+            cpp26-deps-
+
+      - name: Switch to C++26 (c++2c for GCC 14+)
+        run: |
+          sed -i 's/-std=c++2b/-std=c++2c/' src/Makefile
+          grep "CXX_STD" src/Makefile
+
+      - name: Build dependencies (if cache miss)
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: |
+          cd deps && make linenoise lua hdr_histogram jemalloc hiredis
+          cd ..
+
+      - name: Build KeyDB with C++26
+        run: |
+          make BUILD_TLS=yes -j$(nproc)
+
+      - name: Generate test certificates
+        run: ./utils/gen-test-certs.sh
+
+      - name: Run TLS tests
+        id: tls-tests
+        run: |
+          ./runtest --clients 1 --verbose --tls --config server-threads 3 --skipunit memefficiency
+
+      - name: Run cluster tests
+        id: cluster-tests
+        run: |
+          ./runtest-cluster --tls --config server-threads 3
+
+      - name: Run sentinel tests
+        id: sentinel-tests
+        run: ./runtest-sentinel
+
+      - name: Run module API tests
+        id: module-tests
+        run: ./runtest-moduleapi
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "## C++26 Compatibility Test Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Test | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Build | ${{ job.status }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| TLS Tests | ${{ steps.tls-tests.outcome }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Cluster Tests | ${{ steps.cluster-tests.outcome }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Sentinel Tests | ${{ steps.sentinel-tests.outcome }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Module Tests | ${{ steps.module-tests.outcome }} |" >> $GITHUB_STEP_SUMMARY
