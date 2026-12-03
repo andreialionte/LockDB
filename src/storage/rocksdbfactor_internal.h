@@ -9,6 +9,8 @@ class RocksDBStorageFactory : public IStorageFactory
     std::shared_ptr<rocksdb::SstFileManager> m_pfilemanager;
     std::string m_path;
     bool m_fCreatedTempFolder = false;
+    const char *m_rgchConfig = nullptr;
+    size_t m_cchConfig = 0;
 
 public:
     RocksDBStorageFactory(const char *dbfile, int dbnum, const char *rgchConfig, size_t cchConfig);

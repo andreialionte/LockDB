@@ -82,7 +82,7 @@ else
 	FINAL_LIBS+= -lz -lcrypto -lbz2 -lzstd -llz4 -lsnappy
 	CXXFLAGS+= -I../deps/rocksdb/include/ -I../deps/rocksdb-extensions/fifo_cache -DENABLE_ROCKSDB
 	FINAL_CXXFLAGS+= -I../deps/rocksdb/include/ -I../deps/rocksdb-extensions/fifo_cache
-	FINAL_LIBS+= ../deps/rocksdb/librocksdb.a ../deps/rocksdb-extensions/fifo_cache/libfifo_cache.a 
+	FINAL_LIBS+= ../deps/rocksdb/librocksdb.a 
 	DEPENDENCY_TARGETS+= rocksdb rocksdb-extensions
 endif
 endif

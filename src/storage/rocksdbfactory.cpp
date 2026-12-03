@@ -61,7 +61,7 @@ rocksdb::Options RocksDBStorageFactory::RocksDbOptions()
     options.max_total_wal_size = 1 * 1024 * 1024 * 1024;
     
     // Allow FLASH config to override FIFOCache settings
-    if (rgchConfig != nullptr && cchConfig > 0) {
+    if (m_rgchConfig != nullptr && m_cchConfig > 0) {
         // This will be parsed in the constructor
     }
     
@@ -69,7 +69,7 @@ rocksdb::Options RocksDBStorageFactory::RocksDbOptions()
 }
 
 RocksDBStorageFactory::RocksDBStorageFactory(const char *dbfile, int dbnum, const char *rgchConfig, size_t cchConfig)
-    : m_path(dbfile)
+    : m_path(dbfile), m_rgchConfig(rgchConfig), m_cchConfig(cchConfig)
 {
     dbnum++; // create an extra db for metadata
     // Get the count of column families in the actual database
@@ -85,17 +85,18 @@ RocksDBStorageFactory::RocksDBStorageFactory(const char *dbfile, int dbnum, cons
 
     m_pfilemanager = std::shared_ptr<rocksdb::SstFileManager>(rocksdb::NewSstFileManager(rocksdb::Env::Default()));
 
-    rocksdb::DB *db = nullptr;
-
+    std::unique_ptr<rocksdb::DB> db;
+    
     auto options = RocksDbOptions();
     options.prefix_extractor.reset(rocksdb::NewFixedPrefixTransform(HASHSLOT_PREFIX_BYTES));
 
     // Parse FLASH config for FIFOCache options
-    if (rgchConfig != nullptr && cchConfig > 0)
+    if (m_rgchConfig != nullptr && m_cchConfig > 0)
     {
-        std::string options_string(rgchConfig, cchConfig);
+        std::string options_string(m_rgchConfig, m_cchConfig);
         rocksdb::Status status;
-        if (!(status = rocksdb::GetDBOptionsFromString(options, options_string, &options)).ok())
+        rocksdb::ConfigOptions config_options;
+        if (!(status = rocksdb::GetDBOptionsFromString(config_options, options, options_string, &options)).ok())
         {
             fprintf(stderr, "Failed to parse FLASH options: %s\r\n", status.ToString().c_str());
             exit(EXIT_FAILURE);
@@ -103,7 +104,7 @@ RocksDBStorageFactory::RocksDBStorageFactory(const char *dbfile, int dbnum, cons
         
         // Also parse BlockBasedTableOptions for FIFOCache
         rocksdb::BlockBasedTableOptions table_options;
-        if (!(status = rocksdb::GetBlockBasedTableOptionsFromString(table_options, options_string, &table_options)).ok())
+        if (!(status = rocksdb::GetBlockBasedTableOptionsFromString(config_options, table_options, options_string, &table_options)).ok())
         {
             fprintf(stderr, "Failed to parse FLASH block cache options: %s\r\n", status.ToString().c_str());
             exit(EXIT_FAILURE);
@@ -150,7 +151,7 @@ RocksDBStorageFactory::RocksDBStorageFactory(const char *dbfile, int dbnum, cons
     if (!status.ok())
         throw status.ToString();
 
-    m_spdb = std::shared_ptr<rocksdb::DB>(db);
+    m_spdb = std::move(db);
     for (auto handle : handles)
     {
         if (handle->GetName().size() > 7 && !strncmp(handle->GetName().substr(handle->GetName().size() - 7).c_str(), "expires", 7)) {

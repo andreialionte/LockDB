@@ -92,7 +92,7 @@ void RocksDBStorageProvider::bulkInsert(char **rgkeys, size_t *rgcbkeys, char **
 
         auto ingestOptions = rocksdb::IngestExternalFileOptions();
         ingestOptions.move_files = true;
-        ingestOptions.write_global_seqno = false;
+        ingestOptions.allow_global_seqno = false;
         ingestOptions.failed_move_fall_back_to_copy = false;
 
         // Ingest the external SST file into the DB
