@@ -115,3 +115,9 @@ else
 endif
 
 .PHONY: rocksdb
+
+rocksdb-extensions: .make-prerequisites
+	@printf '%b %b\n' $(MAKECOLOR)MAKE$(ENDCOLOR) $(BINCOLOR)$@$(ENDCOLOR)
+	cd rocksdb-extensions/fifo_cache && $(MAKE) static_lib
+
+.PHONY: rocksdb-extensions

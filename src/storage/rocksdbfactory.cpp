@@ -11,6 +11,9 @@
 #include <sys/stat.h> 
 #include <sys/statvfs.h>
 
+// FIFOCache plugin header
+#include "rocksdb/plugin/fifo_cache/fifo_cache_options.h"
+
 rocksdb::Options DefaultRocksDBOptions() {
     rocksdb::Options options;
     options.max_background_compactions = 4;
@@ -30,7 +33,14 @@ rocksdb::Options DefaultRocksDBOptions() {
     table_options.data_block_index_type = rocksdb::BlockBasedTableOptions::kDataBlockBinaryAndHash;
     table_options.checksum = rocksdb::kNoChecksum;
     table_options.format_version = 4;
-    options.table_factory.reset(NewBlockBasedTableFactory(table_options));
+    
+    // Use FIFOCache instead of LRUCache
+    rocksdb::FIFOCacheOptions cache_opts;
+    cache_opts.capacity = 1ull << 30; // 1GB default, can be configured via FLASH options
+    cache_opts.num_shard_bits = 6;    // 64 shards
+    table_options.block_cache = cache_opts.MakeSharedCache();
+    
+    options.table_factory.reset(rocksdb::NewBlockBasedTableFactory(table_options));
     
     return options;
 }
@@ -49,6 +59,12 @@ rocksdb::Options RocksDBStorageFactory::RocksDbOptions()
     options.create_missing_column_families = true;
     options.info_log_level = rocksdb::ERROR_LEVEL;
     options.max_total_wal_size = 1 * 1024 * 1024 * 1024;
+    
+    // Allow FLASH config to override FIFOCache settings
+    if (rgchConfig != nullptr && cchConfig > 0) {
+        // This will be parsed in the constructor
+    }
+    
     return options;
 }
 
@@ -74,15 +90,8 @@ RocksDBStorageFactory::RocksDBStorageFactory(const char *dbfile, int dbnum, cons
     auto options = RocksDbOptions();
     options.prefix_extractor.reset(rocksdb::NewFixedPrefixTransform(HASHSLOT_PREFIX_BYTES));
 
-    for (int idb = 0; idb < dbnum; ++idb)
-    {
-        rocksdb::ColumnFamilyOptions cf_options(options);
-        cf_options.level_compaction_dynamic_level_bytes = true;
-        veccoldesc.push_back(rocksdb::ColumnFamilyDescriptor(std::to_string(idb), cf_options));
-        veccoldesc.push_back(rocksdb::ColumnFamilyDescriptor(std::to_string(idb) + "_expires", cf_options));
-    }
-
-    if (rgchConfig != nullptr)
+    // Parse FLASH config for FIFOCache options
+    if (rgchConfig != nullptr && cchConfig > 0)
     {
         std::string options_string(rgchConfig, cchConfig);
         rocksdb::Status status;
@@ -90,6 +99,49 @@ RocksDBStorageFactory::RocksDBStorageFactory(const char *dbfile, int dbnum, cons
         {
             fprintf(stderr, "Failed to parse FLASH options: %s\r\n", status.ToString().c_str());
             exit(EXIT_FAILURE);
+        }
+        
+        // Also parse BlockBasedTableOptions for FIFOCache
+        rocksdb::BlockBasedTableOptions table_options;
+        if (!(status = rocksdb::GetBlockBasedTableOptionsFromString(table_options, options_string, &table_options)).ok())
+        {
+            fprintf(stderr, "Failed to parse FLASH block cache options: %s\r\n", status.ToString().c_str());
+            exit(EXIT_FAILURE);
+        }
+        
+        // If FIFOCache was configured, use it for all column families
+        if (table_options.block_cache != nullptr)
+        {
+            for (int idb = 0; idb < dbnum; ++idb)
+            {
+                rocksdb::ColumnFamilyOptions cf_options(options);
+                cf_options.level_compaction_dynamic_level_bytes = true;
+                cf_options.table_factory.reset(rocksdb::NewBlockBasedTableFactory(table_options));
+                veccoldesc.push_back(rocksdb::ColumnFamilyDescriptor(std::to_string(idb), cf_options));
+                veccoldesc.push_back(rocksdb::ColumnFamilyDescriptor(std::to_string(idb) + "_expires", cf_options));
+            }
+        }
+        else
+        {
+            // Use default FIFOCache from DefaultRocksDBOptions
+            for (int idb = 0; idb < dbnum; ++idb)
+            {
+                rocksdb::ColumnFamilyOptions cf_options(options);
+                cf_options.level_compaction_dynamic_level_bytes = true;
+                veccoldesc.push_back(rocksdb::ColumnFamilyDescriptor(std::to_string(idb), cf_options));
+                veccoldesc.push_back(rocksdb::ColumnFamilyDescriptor(std::to_string(idb) + "_expires", cf_options));
+            }
+        }
+    }
+    else
+    {
+        // Default: use FIFOCache from DefaultRocksDBOptions
+        for (int idb = 0; idb < dbnum; ++idb)
+        {
+            rocksdb::ColumnFamilyOptions cf_options(options);
+            cf_options.level_compaction_dynamic_level_bytes = true;
+            veccoldesc.push_back(rocksdb::ColumnFamilyDescriptor(std::to_string(idb), cf_options));
+            veccoldesc.push_back(rocksdb::ColumnFamilyDescriptor(std::to_string(idb) + "_expires", cf_options));
         }
     }
     
