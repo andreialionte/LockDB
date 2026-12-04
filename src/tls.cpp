@@ -366,6 +366,13 @@ int tlsConfigure(redisTLSContextConfig *ctx_config) {
     if (ctx_config->prefer_server_ciphers)
         SSL_CTX_set_options(ctx, SSL_OP_CIPHER_SERVER_PREFERENCE);
 
+    /* Prioritize Post-Quantum Hybrid (X25519MLKEM768) with fallback to classical X25519/P-256 */
+#ifdef SSL_CTX_set1_groups_list
+    if (SSL_CTX_set1_groups_list(ctx, "X25519MLKEM768:X25519:P-256:P-384") != 1) {
+        serverLog(LL_WARNING, "Failed to set Post-Quantum TLS groups list");
+    }
+#endif
+
 #if ((OPENSSL_VERSION_NUMBER < 0x30000000L) && defined(SSL_CTX_set_ecdh_auto))
     SSL_CTX_set_ecdh_auto(ctx, 1);
 #endif

@@ -1,0 +1,33 @@
+diff --git a/Lib/test/test_ssl.py b/Lib/test/test_ssl.py
+index 5f28488..bc9348d 100644
+--- a/Lib/test/test_ssl.py
++++ b/Lib/test/test_ssl.py
+@@ -5003,6 +5003,7 @@ def server_callback(identity):
+ 
+     @requires_tls_version('TLSv1_3')
+     @unittest.skipUnless(ssl.HAS_PSK, 'TLS-PSK disabled on this OpenSSL build')
++    @unittest.skipIf(IS_AWS_LC, 'AWS-LC does not support TLS 1.3 external PSK')
+     def test_psk_tls1_3(self):
+         psk = bytes.fromhex('deadbeef')
+         identity_hint = 'identity-hint'
+diff --git a/Modules/Setup b/Modules/Setup
+index 3d6ed2d..7ddcf26 100644
+--- a/Modules/Setup
++++ b/Modules/Setup
+@@ -213,11 +213,11 @@ PYTHONPATH=$(COREPYTHONPATH)
+ #_hashlib _hashopenssl.c $(OPENSSL_INCLUDES) $(OPENSSL_LDFLAGS) -lcrypto
+ 
+ # To statically link OpenSSL:
+-# _ssl _ssl.c $(OPENSSL_INCLUDES) $(OPENSSL_LDFLAGS) \
+-#     -l:libssl.a -Wl,--exclude-libs,libssl.a \
+-#     -l:libcrypto.a -Wl,--exclude-libs,libcrypto.a
+-# _hashlib _hashopenssl.c $(OPENSSL_INCLUDES) $(OPENSSL_LDFLAGS) \
+-#     -l:libcrypto.a -Wl,--exclude-libs,libcrypto.a
++_ssl _ssl.c $(OPENSSL_INCLUDES) $(OPENSSL_LDFLAGS) \
++    -l:libssl.a -Wl,--exclude-libs,libssl.a \
++    -l:libcrypto.a -Wl,--exclude-libs,libcrypto.a
++_hashlib _hashopenssl.c $(OPENSSL_INCLUDES) $(OPENSSL_LDFLAGS) \
++    -l:libcrypto.a -Wl,--exclude-libs,libcrypto.a
+ 
+ # The _tkinter module.
+ #

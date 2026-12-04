@@ -45,13 +45,14 @@ endif
 ifneq ($(USE_SYSTEM_ROCKSDB),yes)
 	-(cd rocksdb && $(MAKE) clean) > /dev/null || true
 endif
+	-(cd aws-lc && rm -rf build) > /dev/null || true
 	-(cd hdr_histogram && $(MAKE) clean) > /dev/null || true
 	-(rm -f .make-*)
 
 .PHONY: distclean
 
 ifeq ($(BUILD_TLS),yes)
-    HIREDIS_MAKE_FLAGS = USE_SSL=1
+    HIREDIS_MAKE_FLAGS = USE_SSL=1 SSL_PREFIX=../aws-lc
 endif
 
 hiredis: .make-prerequisites
@@ -121,3 +122,21 @@ rocksdb-extensions: .make-prerequisites
 	cd rocksdb-extensions/fifo_cache && $(MAKE) static_lib
 
 .PHONY: rocksdb-extensions
+
+aws-lc: .make-prerequisites
+	@printf '%b %b\n' $(MAKECOLOR)MAKE$(ENDCOLOR) $(BINCOLOR)$@$(ENDCOLOR)
+	cd aws-lc && cmake -S . -B build \
+	  -DCMAKE_BUILD_TYPE=Release \
+	  -DBUILD_SHARED_LIBS=OFF \
+	  -DBUILD_TESTING=OFF \
+	  -DBUILD_TOOL=OFF \
+	  -DDISABLE_GO=ON \
+	  -DDISABLE_PERL=ON \
+	  -DCMAKE_C_FLAGS="-ffunction-sections -fdata-sections" \
+	  -DCMAKE_CXX_FLAGS="-ffunction-sections -fdata-sections" && \
+	cmake --build build -j$(nproc) && \
+	mkdir -p include && \
+	cp -r include/openssl include/ && \
+	cp build/ssl/libssl.a build/crypto/libcrypto.a .
+
+.PHONY: aws-lc

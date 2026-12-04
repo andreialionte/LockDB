@@ -80,9 +80,9 @@ ifeq ($(USE_SYSTEM_ROCKSDB),yes)
 
 else
 	FINAL_LIBS+= -lz -lcrypto -lbz2 -lzstd -llz4 -lsnappy
-	CXXFLAGS+= -I../deps/rocksdb/include/ -I../deps/rocksdb-extensions/fifo_cache -DENABLE_ROCKSDB
-	FINAL_CXXFLAGS+= -I../deps/rocksdb/include/ -I../deps/rocksdb-extensions/fifo_cache
-	FINAL_LIBS+= ../deps/rocksdb/librocksdb.a 
+	CXXFLAGS+= -I../deps/rocksdb/include/ -I../deps/rocksdb-extensions/fifo_cache -I../deps/rocksdb/utilities -DENABLE_ROCKSDB
+	FINAL_CXXFLAGS+= -I../deps/rocksdb/include/ -I../deps/rocksdb-extensions/fifo_cache -I../deps/rocksdb/utilities
+	FINAL_LIBS+= -lrocksdb
 	DEPENDENCY_TARGETS+= rocksdb rocksdb-extensions
 endif
 endif
@@ -252,7 +252,9 @@ else
 ifneq ($(NO_MOTD),yes)
 	FINAL_CFLAGS += -DMOTD
 	FINAL_CXXFLAGS += -DMOTD
+ifneq ($(ENABLE_CURL),no)
 	FINAL_LIBS+=-lcurl
+endif
 endif
 endif
 endif
@@ -355,28 +357,16 @@ ifeq ($(BUILD_TLS),yes)
 	FINAL_LIBS+= $(shell $(PKG_CONFIG) --libs hiredis_ssl)
 endif
 else
-	DEPENDENCY_TARGETS+= hiredis
+	DEPENDENCY_TARGETS+= hiredis aws-lc
 	FINAL_CFLAGS+= -I../deps/hiredis
 	FINAL_CXXFLAGS+= -I../deps/hiredis
-	FINAL_LIBS+=../deps/hiredis/libhiredis.a
+	FINAL_LIBS+= -lhiredis
 ifeq ($(BUILD_TLS),yes)
-	FINAL_CFLAGS+=-DUSE_OPENSSL $(OPENSSL_CFLAGS)
-	FINAL_CXXFLAGS+=-DUSE_OPENSSL $(OPENSSL_CXXFLAGS)
-	FINAL_LDFLAGS+=$(OPENSSL_LDFLAGS)
-	LIBSSL_PKGCONFIG := $(shell $(PKG_CONFIG) --exists libssl && echo $$?)
-ifeq ($(LIBSSL_PKGCONFIG),0)
-	LIBSSL_LIBS=$(shell $(PKG_CONFIG) --libs libssl)
-else
-	LIBSSL_LIBS=-lssl
+	FINAL_CFLAGS+=-DUSE_OPENSSL -I../deps/aws-lc/include
+	FINAL_CXXFLAGS+=-DUSE_OPENSSL -I../deps/aws-lc/include
+	FINAL_LIBS += -lhiredis_ssl -lssl -lcrypto
 endif
-	LIBCRYPTO_PKGCONFIG := $(shell $(PKG_CONFIG) --exists libcrypto && echo $$?)
-ifeq ($(LIBCRYPTO_PKGCONFIG),0)
-	LIBCRYPTO_LIBS=$(shell $(PKG_CONFIG) --libs libcrypto)
-else
-	LIBCRYPTO_LIBS=-lcrypto
-endif
-	FINAL_LIBS += ../deps/hiredis/libhiredis_ssl.a $(LIBSSL_LIBS) $(LIBCRYPTO_LIBS)
-endif
+	FINAL_LDFLAGS+= -L/usr/local/lib
 endif
 
 ifndef V
